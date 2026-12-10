@@ -61,6 +61,7 @@ export interface ApprovedDocument {
   sources: SearchResult[];
   provider: string;
   model: string;
+  modelId?: string;
   createdAt: string;
 }
 
@@ -74,6 +75,7 @@ export async function persistApproved(entry: ApprovedDocument): Promise<string> 
     sources: JSON.stringify(entry.sources),
     provider: entry.provider,
     model: entry.model,
+    ...(entry.modelId ? { modelId: entry.modelId } : {}),
     createdAt: entry.createdAt,
   };
 
@@ -109,8 +111,9 @@ export async function listHistory(): Promise<HistoryListItem[]> {
     items.push({
       id: result.ids[i]!,
       query: m.query ?? "",
-      provider: m.provider as HistoryListItem["provider"],
+      provider: m.provider ?? "",
       model: m.model ?? "",
+      modelId: m.modelId,
       createdAt: m.createdAt ?? "",
     });
   }
@@ -144,8 +147,9 @@ export async function getHistoryEntry(id: string): Promise<HistoryEntry | null> 
     query: meta.query ?? "",
     answer: meta.answer ?? "",
     sources,
-    provider: meta.provider as HistoryEntry["provider"],
+    provider: meta.provider ?? "",
     model: meta.model ?? "",
+    modelId: meta.modelId,
     createdAt: meta.createdAt ?? "",
   };
 }

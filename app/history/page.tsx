@@ -91,7 +91,7 @@ export default function HistoryPage() {
                       {item.createdAt
                         ? new Date(item.createdAt).toLocaleString()
                         : ""}{" "}
-                      · {item.provider}/{item.model}
+                      · {item.modelId ?? `${item.provider}/${item.model}`}
                     </span>
                   </button>
                 </li>

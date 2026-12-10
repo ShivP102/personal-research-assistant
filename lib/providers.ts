@@ -1,51 +1,87 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import OpenAI from "openai";
-import type { LlmProviderId, ProviderInfo, SearchResult } from "./types";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 
-const OPENAI_MODELS = [
-  "gpt-4o-mini",
-  "gpt-4o",
-  "gpt-4.1-mini",
-  "gpt-4.1",
-] as const;
+import { getChatModel, loadModelEnv, parseModelId } from "./model";
+import type { ModelOption, ProviderInfo, SearchResult } from "./types";
 
-const ANTHROPIC_MODELS = [
-  "claude-sonnet-4-20250514",
-  "claude-3-5-haiku-latest",
-  "claude-3-5-sonnet-latest",
-] as const;
+const SYSTEM_PROMPT =
+  "You write clear, well-structured markdown answers with inline source citations.";
 
-const GOOGLE_MODELS = [
-  "gemini-2.0-flash",
-  "gemini-1.5-flash",
-  "gemini-1.5-pro",
-] as const;
+const OPENAI_MODELS: ModelOption[] = [
+  { id: "openai:gpt-4.1-mini", label: "GPT-4.1 mini" },
+  { id: "openai:gpt-4.1", label: "GPT-4.1" },
+  { id: "openai:gpt-4o-mini", label: "GPT-4o mini" },
+  { id: "openai:gpt-4o", label: "GPT-4o" },
+];
+
+const ANTHROPIC_MODELS: ModelOption[] = [
+  { id: "anthropic:claude-haiku-4-5", label: "Claude Haiku 4.5" },
+  { id: "anthropic:claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+  { id: "anthropic:claude-3-5-haiku-latest", label: "Claude 3.5 Haiku" },
+];
+
+const OLLAMA_MODELS: ModelOption[] = [
+  { id: "ollama:qwen2.5:7b", label: "Qwen 2.5 7B" },
+  { id: "ollama:llama3.2", label: "Llama 3.2" },
+];
+
+const OPENROUTER_MODELS: ModelOption[] = [
+  {
+    id: "openrouter:anthropic/claude-3.5-haiku",
+    label: "Claude 3.5 Haiku (OpenRouter)",
+  },
+  {
+    id: "openrouter:openai/gpt-4.1-mini",
+    label: "GPT-4.1 mini (OpenRouter)",
+  },
+];
+
+function hasOllama(): boolean {
+  loadModelEnv();
+  return Boolean(
+    process.env.OLLAMA_BASE_URL?.trim() || process.env.OLLAMA_HOST?.trim(),
+  );
+}
 
 export function listConfiguredProviders(): ProviderInfo[] {
+  loadModelEnv();
   const providers: ProviderInfo[] = [];
+
   if (process.env.OPENAI_API_KEY) {
     providers.push({
       id: "openai",
       name: "OpenAI",
-      models: [...OPENAI_MODELS],
+      models: OPENAI_MODELS,
     });
   }
   if (process.env.ANTHROPIC_API_KEY) {
     providers.push({
       id: "anthropic",
       name: "Anthropic",
-      models: [...ANTHROPIC_MODELS],
+      models: ANTHROPIC_MODELS,
     });
   }
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+  if (hasOllama()) {
     providers.push({
-      id: "google",
-      name: "Google Gemini",
-      models: [...GOOGLE_MODELS],
+      id: "ollama",
+      name: "Ollama (local)",
+      models: OLLAMA_MODELS,
     });
   }
+  if (process.env.OPENROUTER_API_KEY) {
+    providers.push({
+      id: "openrouter",
+      name: "OpenRouter",
+      models: OPENROUTER_MODELS,
+    });
+  }
+
   return providers;
+}
+
+export function listSelectableModelIds(): string[] {
+  return listConfiguredProviders().flatMap((p) =>
+    p.models.map((m) => m.id),
+  );
 }
 
 function buildPrompt(query: string, sources: SearchResult[]): string {
@@ -65,71 +101,51 @@ Search results:
 ${sourceBlock || "(no results)"}`;
 }
 
+function contentToString(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        if (block && typeof block === "object" && "text" in block) {
+          return String((block as { text: string }).text);
+        }
+        return "";
+      })
+      .join("")
+      .trim();
+  }
+  return "";
+}
+
 export async function generateAnswer(
-  provider: LlmProviderId,
-  model: string,
+  modelId: string,
   query: string,
   sources: SearchResult[],
 ): Promise<string> {
   const prompt = buildPrompt(query, sources);
+  const chatModel = await getChatModel(modelId);
+  const response = await chatModel.invoke([
+    new SystemMessage(SYSTEM_PROMPT),
+    new HumanMessage(prompt),
+  ]);
+  return contentToString(response.content);
+}
 
-  switch (provider) {
-    case "openai": {
-      const key = process.env.OPENAI_API_KEY;
-      if (!key) throw new Error("OPENAI_API_KEY is not configured");
-      const client = new OpenAI({ apiKey: key });
-      const completion = await client.chat.completions.create({
-        model,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You write clear, well-structured markdown answers with inline source citations.",
-          },
-          { role: "user", content: prompt },
-        ],
-      });
-      return completion.choices[0]?.message?.content?.trim() ?? "";
-    }
-    case "anthropic": {
-      const key = process.env.ANTHROPIC_API_KEY;
-      if (!key) throw new Error("ANTHROPIC_API_KEY is not configured");
-      const client = new Anthropic({ apiKey: key });
-      const message = await client.messages.create({
-        model,
-        max_tokens: 4096,
-        system:
-          "You write clear, well-structured markdown answers with inline source citations.",
-        messages: [{ role: "user", content: prompt }],
-      });
-      const block = message.content.find((b) => b.type === "text");
-      return block && block.type === "text" ? block.text.trim() : "";
-    }
-    case "google": {
-      const key = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-      if (!key) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not configured");
-      const genAI = new GoogleGenerativeAI(key);
-      const generativeModel = genAI.getGenerativeModel({ model });
-      const result = await generativeModel.generateContent(prompt);
-      return result.response.text().trim();
-    }
-    default: {
-      const _exhaustive: never = provider;
-      throw new Error(`Unknown provider: ${_exhaustive}`);
-    }
+export function assertModelId(modelId: string): void {
+  const allowed = listSelectableModelIds();
+  if (!allowed.includes(modelId)) {
+    const { provider } = parseModelId(modelId);
+    throw new Error(
+      `Model ${modelId} is not configured. Add credentials for provider "${provider}" or pick another model.`,
+    );
   }
 }
 
-export function assertProviderModel(
-  provider: LlmProviderId,
-  model: string,
-): void {
-  const configured = listConfiguredProviders();
-  const match = configured.find((p) => p.id === provider);
-  if (!match) {
-    throw new Error(`Provider ${provider} is not configured`);
-  }
-  if (!match.models.includes(model)) {
-    throw new Error(`Model ${model} is not allowed for ${provider}`);
-  }
+/** For Chroma metadata — legacy `provider` + short model name fields. */
+export function modelIdToStorage(modelId: string): {
+  provider: string;
+  model: string;
+} {
+  return parseModelId(modelId);
 }

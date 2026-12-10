@@ -4,7 +4,7 @@ import { MarkdownAnswer } from "@/components/MarkdownAnswer";
 import { SourceCards } from "@/components/SourceCards";
 import type {
   ChatResponse,
-  LlmProviderId,
+  ModelId,
   ProviderInfo,
   SearchResult,
 } from "@/lib/types";
@@ -15,15 +15,14 @@ interface PendingResult {
   query: string;
   answer: string;
   sources: SearchResult[];
-  provider: LlmProviderId;
-  model: string;
+  modelId: ModelId;
 }
 
 export default function ChatPage() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [searchProvider, setSearchProvider] = useState<string | null>(null);
-  const [provider, setProvider] = useState<LlmProviderId | "">("");
-  const [model, setModel] = useState("");
+  const [providerKey, setProviderKey] = useState("");
+  const [modelId, setModelId] = useState<ModelId>("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,8 +36,8 @@ export default function ChatPage() {
     setSearchProvider(data.searchProvider ?? null);
     if (data.providers?.length) {
       const first = data.providers[0] as ProviderInfo;
-      setProvider(first.id);
-      setModel(first.models[0] ?? "");
+      setProviderKey(first.id);
+      setModelId(first.models[0]?.id ?? "");
     }
   }, []);
 
@@ -46,11 +45,11 @@ export default function ChatPage() {
     void loadProviders();
   }, [loadProviders]);
 
-  const selectedProvider = providers.find((p) => p.id === provider);
+  const selectedProvider = providers.find((p) => p.id === providerKey);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!query.trim() || !provider || !model) return;
+    if (!query.trim() || !modelId) return;
     setLoading(true);
     setError(null);
     setPending(null);
@@ -58,7 +57,7 @@ export default function ChatPage() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, provider, model }),
+        body: JSON.stringify({ query, modelId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Request failed");
@@ -68,8 +67,7 @@ export default function ChatPage() {
         query,
         answer: typed.answer,
         sources: typed.sources,
-        provider: typed.provider,
-        model: typed.model,
+        modelId: typed.modelId,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -96,8 +94,7 @@ export default function ChatPage() {
           query: pending.query,
           answer: pending.answer,
           sources: pending.sources,
-          provider: pending.provider,
-          model: pending.model,
+          modelId: pending.modelId,
         }),
       });
       const data = await res.json();
@@ -135,12 +132,12 @@ export default function ChatPage() {
             <label className="flex flex-1 flex-col gap-1 text-sm">
               <span className="font-medium text-muted">Provider</span>
               <select
-                value={provider}
+                value={providerKey}
                 onChange={(e) => {
-                  const id = e.target.value as LlmProviderId;
-                  setProvider(id);
+                  const id = e.target.value;
+                  setProviderKey(id);
                   const p = providers.find((x) => x.id === id);
-                  setModel(p?.models[0] ?? "");
+                  setModelId(p?.models[0]?.id ?? "");
                 }}
                 className="rounded-lg border border-border bg-background px-3 py-2"
               >
@@ -154,13 +151,13 @@ export default function ChatPage() {
             <label className="flex flex-1 flex-col gap-1 text-sm">
               <span className="font-medium text-muted">Model</span>
               <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
+                value={modelId}
+                onChange={(e) => setModelId(e.target.value)}
                 className="rounded-lg border border-border bg-background px-3 py-2"
               >
                 {(selectedProvider?.models ?? []).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
+                  <option key={m.id} value={m.id}>
+                    {m.label}
                   </option>
                 ))}
               </select>
@@ -216,6 +213,7 @@ export default function ChatPage() {
               </button>
             </div>
           </div>
+          <p className="text-xs text-muted">Model: {pending.modelId}</p>
           <MarkdownAnswer content={pending.answer} />
           <div>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">
