@@ -5,7 +5,7 @@ Next.js app for web-backed research: search the web, synthesize answers with you
 ## Features
 
 - **Web search** — Tavily (primary), with Serper and Brave as optional fallbacks via env keys
-- **Model picker** — OpenAI, Anthropic, and Google Gemini (only providers with API keys appear)
+- **Model picker** — LangChain [`initChatModel`](https://js.langchain.com/docs/how_to/chat_models_universal_init/) ids (e.g. `openai:gpt-4.1`, `anthropic:claude-haiku-4-5`); only providers with credentials appear
 - **Chroma** — embedded local server with on-disk data under `data/chroma` (gitignored)
 - **Screens** — Chat (ask, Approve, Discard) and History (approved entries)
 
@@ -13,6 +13,28 @@ Next.js app for web-backed research: search the web, synthesize answers with you
 
 - Node.js 20+
 - API keys in `.env.local` (see `.env.example`)
+
+## LLM setup (LangChain)
+
+Chat models are created via `lib/model.ts` using `initChatModel` with provider-prefixed ids.
+
+| Package | Env vars | Example model id |
+|---------|----------|------------------|
+| `@langchain/openai` | `OPENAI_API_KEY` | `openai:gpt-4.1-mini` |
+| `@langchain/anthropic` | `ANTHROPIC_API_KEY` | `anthropic:claude-haiku-4-5` |
+| `@langchain/ollama` | `OLLAMA_BASE_URL` | `ollama:qwen2.5:7b` |
+| `@langchain/openai` (OpenRouter) | `OPENROUTER_API_KEY` | `openrouter:openai/gpt-4.1-mini` |
+
+**Strong model profile:** set `STRONG_MODEL` to a LangChain id (e.g. `anthropic:claude-sonnet-4-6`). Server code can call `getChatModel(id, { strong: true })` to prefer that env override with longer timeouts.
+
+### Optional providers
+
+Install and wire models in `lib/providers.ts` when needed:
+
+```bash
+npm install @langchain/google-genai   # GOOGLE_GENERATIVE_AI_API_KEY
+npm install @langchain/aws            # AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+```
 
 ## Environment variables
 
@@ -22,9 +44,11 @@ Next.js app for web-backed research: search the web, synthesize answers with you
 | `SERPER_API_KEY` | Optional search fallback |
 | `BRAVE_SEARCH_API_KEY` | Optional search fallback |
 | `SEARCH_PROVIDER` | Optional: `tavily` \| `serper` \| `brave` |
-| `OPENAI_API_KEY` | OpenAI models + embeddings for Chroma |
-| `ANTHROPIC_API_KEY` | Anthropic models |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini models |
+| `OPENAI_API_KEY` | OpenAI chat models + embeddings for Chroma |
+| `ANTHROPIC_API_KEY` | Anthropic chat models |
+| `OPENROUTER_API_KEY` | OpenRouter-routed models |
+| `OLLAMA_BASE_URL` | Ollama API base (shows local models in picker) |
+| `STRONG_MODEL` | Optional LangChain id for heavier reasoning |
 | `CHROMA_PATH` | Persistence directory (default `./data/chroma`) |
 | `CHROMA_URL` | Chroma server URL (default `http://localhost:8000`) |
 | `OPENAI_EMBEDDING_MODEL` | Default `text-embedding-3-small` |
@@ -71,7 +95,8 @@ app/
     approve/      # Persist to Chroma
     history/      # List / detail
 lib/
-  providers.ts    # LLM adapters
+  model.ts        # dotenv, undici Agent, getChatModel / initChatModel
+  providers.ts    # Model catalog, generateAnswer via LangChain
   search.ts       # Tavily / Serper / Brave
   chroma.ts       # Approved Q&A collection
 data/chroma/      # Local persistence (gitignored)
